@@ -2,6 +2,14 @@
 
 Accept M-Pesa payments to any bank account through the Tuma Payments API in your WooCommerce store. Includes optional POS inventory sync to keep your online and physical store inventory in sync.
 
+## POS variation labels (2.1.1)
+
+Deploy the Tuma public Spring API with support for `variation_attributes` and `variant_labels` before installing this version. Variable product imports send every selected attribute, including values already present in a WooCommerce title. With POS and Website to POS Sync enabled, saving attribute edits to linked variations in the WooCommerce variation editor sends just the changed labels.
+
+For existing linked products, open WooCommerce → Settings → Payments → Tuma → Manual Product Sync and choose **Repair POS variation labels**. Keep the page open until the totals appear. This replaces the option links on each matching POS variation with the selected WooCommerce attributes. Prices, quantities, activation status and other variations are left alone. It is safe to repeat.
+
+The repair skips children without a Tuma parent ID, variation ID or selected attributes. A mismatched ID or SKU rejects that batch. Check those links and retry. A full WooCommerce import also changes stock and prices.
+
 ## Supported Payment Methods & Institutions
 
 Tuma Payments Gateway supports all major banks, microfinance institutions, and SACCOs in Kenya, as well as mobile money platforms with **real-time direct fund settlement** to both **personal and business accounts**. Funds are settled instantly to your preferred account across all supported channels.

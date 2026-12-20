@@ -3,13 +3,13 @@
 /**
  * @package Tuma Payments for WooCommerce
  * @author Tuma Payments < matata@tuma.co.ke >
- * @version 2.1.0
+ * @version 2.1.1
  *
  * Plugin Name: Tuma Payments for WooCommerce
  * Plugin URI: https://merchant.tuma.co.ke/
  * Description: This plugin extends WordPress and WooCommerce functionality to integrate your online shop with bank accounts to accept and process online payments via M-Pesa. Supports product variations sync with Tuma POS.
  * Author: Shadrack Matata < matata@tuma.co.ke >
- * Version: 2.1.0
+ * Version: 2.1.1
  * Author URI: https://twitter.com/shadrac_matata/
  *
  * Requires at least: 6.7
@@ -28,12 +28,13 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('TUMA_WC_VER', '2.1.0');
+define('TUMA_WC_VER', '2.1.1');
 if (!defined('TUMA_WC_PLUGIN_FILE')) {
     define('TUMA_WC_PLUGIN_FILE', __FILE__);
 }
 
 require_once plugin_dir_path(__FILE__) . 'includes/class-tuma-pdf-receipt.php';
+require_once plugin_dir_path(__FILE__) . 'includes/variation-labels.php';
 
 register_activation_hook(__FILE__, function () {
     set_transient('tuma-wc-activation-notice', true, 5);
@@ -2174,6 +2175,8 @@ function init_tuma_payments_gateway() {
                     <div id="tuma-sync-products-status">
                         <button type="button" id="sync-tuma-products" class="button-secondary">Import POS to WooCommerce</button>
                         <button type="button" id="import-woo-products" class="button-primary" style="margin-left: 8px;">Import WooCommerce to POS</button>
+                        <button type="button" id="tuma-repair-labels" class="button-secondary">Repair POS variation labels</button>
+                        <p class="description">Repair linked sizes and colors without changing POS prices or stock.</p>
                         <div id="tuma-sync-result" style="margin-top: 10px;"></div>
                     </div>
                     <?php if (!empty($data['description'])) : ?>
@@ -2211,6 +2214,34 @@ function init_tuma_payments_gateway() {
                             button.prop('disabled', false).text('Import POS to WooCommerce');
                         }
                     });
+                });
+
+                $('#tuma-repair-labels').on('click', function() {
+                    const buttons = $('#tuma-sync-products-status button').prop('disabled', true);
+                    const output = $('#tuma-sync-result').css('white-space', 'pre-line');
+                    let synced = 0, skipped = 0, failures = [];
+                    const report = (title) => output.text([title, 'Labels synced: ' + synced +
+                        ' · Unlinked or empty: ' + skipped + ' · Failed batches: ' + failures.length]
+                        .concat(failures.slice(0, 10)).join('\n'));
+                    const finish = (message) => { report(message); buttons.prop('disabled', false); };
+                    function repair(page) {
+                        report('Checking linked variations…');
+                        $.post(ajaxurl, {
+                            action: 'tuma_repair_labels', page: page,
+                            nonce: '<?php echo wp_create_nonce('tuma_repair_labels'); ?>'
+                        }).done(function(response) {
+                            if (!response || !response.success) {
+                                finish(response && response.data && response.data.message || 'Repair stopped.');
+                                return;
+                            }
+                            synced += response.data.synced;
+                            skipped += response.data.skipped;
+                            failures = failures.concat(response.data.errors);
+                            if (response.data.more) repair(page + 1);
+                            else finish(failures.length ? 'Repair finished with warnings.' : 'Repair complete.');
+                        }).fail(function() { finish('Repair interrupted. It is safe to retry.'); });
+                    }
+                    repair(1);
                 });
 
                 $('#import-woo-products').on('click', function() {
@@ -2936,10 +2967,7 @@ function tuma_sync_woocommerce_product_to_pos($product, $token, $force_update = 
             if (!$variation) {
                 continue;
             }
-            $variant_sku = trim((string) $variation->get_sku());
-            if ($variant_sku === '') {
-                $variant_sku = tuma_generated_sku($variation->get_id());
-            }
+            $variant_sku = tuma_pos_variant_sku($variation);
             $woo_variations[$variant_sku] = $variation;
             $payload['variants'][] = array(
                 'id'                => $variation->get_meta('_tuma_variant_id') ?: null,
@@ -2947,8 +2975,7 @@ function tuma_sync_woocommerce_product_to_pos($product, $token, $force_update = 
                 'price'             => (float) ($variation->get_price() !== '' ? $variation->get_price() : $payload['price']),
                 'stock'             => max(0, (int) ($variation->managing_stock() ? $variation->get_stock_quantity() : 0)),
                 'is_active'         => $variation->get_status() === 'publish',
-                'variation_details' => wp_strip_all_tags(wc_get_formatted_variation($variation, true, false, true)),
-            );
+            ) + tuma_pos_label_fields($variation);
         }
     }
 
